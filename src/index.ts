@@ -4,13 +4,19 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   CallToolRequestSchema,
   ErrorCode,
-  ListResourcesRequestSchema,
   ListResourceTemplatesRequestSchema,
   ListToolsRequestSchema,
   McpError,
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
+
+// Full PUG hierarchies can exceed 100 MB for a single CID. Fetch the
+// compound's PUG View section instead of serialising entire taxonomies.
+function classificationUrl(cid: number | string, safety = false): string {
+  const heading = safety ? 'GHS+Classification' : 'Classification';
+  return `https://pubchem.ncbi.nlm.nih.gov/rest/pug_view/data/compound/${cid}/JSON?heading=${heading}`;
+}
 
 // PubChem API interfaces
 interface CompoundSearchResult {
@@ -95,7 +101,7 @@ const isValidBatchArgs = (
     Array.isArray(args.cids) &&
     args.cids.length > 0 &&
     args.cids.length <= 200 &&
-    args.cids.every((cid: any) => typeof cid === 'number' && cid > 0) &&
+    args.cids.every((cid: any) => Number.isSafeInteger(cid) && cid > 0) &&
     (args.operation === undefined || ['property', 'synonyms', 'classification', 'description'].includes(args.operation))
   );
 };
@@ -337,7 +343,7 @@ class PubChemServer {
         if (safetyMatch) {
           const cid = safetyMatch[1];
           try {
-            const response = await this.apiClient.get(`/compound/cid/${cid}/classification/JSON`);
+            const response = await this.apiClient.get(classificationUrl(cid, true));
             return {
               contents: [
                 {
@@ -607,7 +613,7 @@ class PubChemServer {
       const searchType = args.search_type || 'name';
       const maxRecords = args.max_records || 100;
 
-      const response = await this.apiClient.get(`/compound/${searchType}/${encodeURIComponent(args.query)}/cids/JSON`, {
+      const response = await this.apiClient.get<CompoundSearchResult>(`/compound/${searchType}/${encodeURIComponent(args.query)}/cids/JSON`, {
         params: {
           MaxRecords: maxRecords,
         },
@@ -615,7 +621,7 @@ class PubChemServer {
 
       if (response.data?.IdentifierList?.CID?.length > 0) {
         const cids = response.data.IdentifierList.CID.slice(0, 10);
-        const detailsResponse = await this.apiClient.get(`/compound/cid/${cids.join(',')}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
+        const detailsResponse = await this.apiClient.get<PropertyData>(`/compound/cid/${cids.join(',')}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
 
         return {
           content: [
@@ -683,7 +689,7 @@ class PubChemServer {
 
       if (response.data?.IdentifierList?.CID?.length > 0) {
         const cid = response.data.IdentifierList.CID[0];
-        const detailsResponse = await this.apiClient.get(`/compound/cid/${cid}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
+        const detailsResponse = await this.apiClient.get<PropertyData>(`/compound/cid/${cid}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
 
         return {
           content: [
@@ -932,7 +938,7 @@ class PubChemServer {
     }
 
     try {
-      const response = await this.apiClient.get(`/compound/cid/${args.cid}/classification/JSON`);
+      const response = await this.apiClient.get(classificationUrl(args.cid, true));
       return {
         content: [
           {
@@ -980,16 +986,27 @@ class PubChemServer {
 
     try {
       const results = [];
-      for (const cid of args.cids.slice(0, 10)) {
+      const endpoints: Record<string, string> = {
+        property: 'property/MolecularWeight,CanonicalSMILES,IUPACName',
+        synonyms: 'synonyms',
+        description: 'description',
+      };
+      const operation = args.operation || 'property';
+      for (const cid of args.cids) {
+        // Keep serial requests below the public API's five requests per second.
+        if (results.length) await new Promise(resolve => setTimeout(resolve, 210));
         try {
-          const response = await this.apiClient.get(`/compound/cid/${cid}/property/MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
+          const url = operation === 'classification'
+            ? classificationUrl(cid)
+            : `/compound/cid/${cid}/${endpoints[operation]}/JSON`;
+          const response = await this.apiClient.get(url);
           results.push({ cid, data: response.data, success: true });
         } catch (error) {
           results.push({ cid, error: error instanceof Error ? error.message : 'Unknown error', success: false });
         }
       }
 
-      return { content: [{ type: 'text', text: JSON.stringify({ batch_results: results }, null, 2) }] };
+      return { content: [{ type: 'text', text: JSON.stringify({ operation, batch_results: results }) }] };
     } catch (error) {
       throw new McpError(ErrorCode.InternalError, `Batch lookup failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }

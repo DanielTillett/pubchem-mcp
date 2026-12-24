@@ -50,7 +50,7 @@ A comprehensive Model Context Protocol (MCP) server for accessing the PubChem ch
 - **get_external_references** - Links to ChEMBL, DrugBank, etc.
 - **search_patents** - Chemical patent information
 - **get_literature_references** - PubMed citations
-- **batch_compound_lookup** - Bulk processing (up to 200 compounds)
+- **batch_compound_lookup** - Look up up to 200 CIDs in order. Select property, synonyms, classification or description. Classification returns the compound’s PUG View Classification section. Each CID includes a success flag and either data or an error.
 
 ## Usage
 
