@@ -64,7 +64,7 @@ const isValidCompoundSearchArgs = (
     typeof args.query === 'string' &&
     args.query.length > 0 &&
     (args.search_type === undefined || ['name', 'smiles', 'inchi', 'sdf', 'cid', 'formula'].includes(args.search_type)) &&
-    (args.max_records === undefined || (typeof args.max_records === 'number' && args.max_records > 0 && args.max_records <= 10000))
+    (args.max_records === undefined || (typeof args.max_records === 'number' && Number.isInteger(args.max_records) && args.max_records > 0 && args.max_records <= 10000))
   );
 };
 
@@ -88,7 +88,7 @@ const isValidSmilesArgs = (
     typeof args.smiles === 'string' &&
     args.smiles.length > 0 &&
     (args.threshold === undefined || (typeof args.threshold === 'number' && args.threshold >= 0 && args.threshold <= 100)) &&
-    (args.max_records === undefined || (typeof args.max_records === 'number' && args.max_records > 0 && args.max_records <= 10000))
+    (args.max_records === undefined || (typeof args.max_records === 'number' && Number.isInteger(args.max_records) && args.max_records > 0 && args.max_records <= 10000))
   );
 };
 
@@ -156,6 +156,43 @@ class PubChemServer {
       },
     });
 
+    this.apiClient.interceptors.response.use(response => {
+      const { data, config } = response;
+      const url = config.url ?? '';
+      if (/\.(sdf|xml|asnt|asnb)$|\/(sdf|xml|asnt|asnb)$/i.test(url)) {
+        if (typeof data !== 'string' || !data.trim() || /^\s*<(?:html|!doctype html)/i.test(data)) {
+          throw new Error('Invalid PubChem export');
+        }
+        return response;
+      }
+      if (data?.Waiting?.ListKey) throw new Error('PubChem search pending. Retry later.');
+      if (url.includes('/cids/')) {
+        const ids = data?.IdentifierList?.CID;
+        // PUG REST returns the sentinel [0] for an unregistered structure.
+        if (url.startsWith('/compound/smiles/') && Array.isArray(ids) && ids.length === 1 && ids[0] === 0) {
+          data.IdentifierList.CID = [];
+          return response;
+        }
+        if (!Array.isArray(ids) || !ids.every((id: number) => Number.isSafeInteger(id) && id > 0)) throw new Error('Invalid PubChem identifiers');
+      } else {
+        const rows = url.includes('/pug_view/') ? data?.Record?.Section
+          : url.includes('/property/') ? data?.PropertyTable?.Properties
+          : url.includes('/assay/') ? data?.PC_AssayContainer
+          : /\/(synonyms|description|xrefs)\//.test(url) ? data?.InformationList?.Information
+          : data?.PC_Compounds;
+        if (!Array.isArray(rows) || !rows.length || rows.some(row => !row || typeof row !== 'object' || !Object.keys(row).length)) {
+          throw new Error('Invalid PubChem record response');
+        }
+      }
+      return response;
+    }, error => {
+      const response = error.response;
+      if (response?.status === 404 && response.data?.Fault?.Code === 'PUGREST.NotFound' &&
+          error.config?.url?.includes('/cids/')) {
+        return { ...response, data: { IdentifierList: { CID: [] } } };
+      }
+      throw error;
+    });
     this.setupResourceHandlers();
     this.setupToolHandlers();
 
@@ -442,7 +479,7 @@ class PubChemServer {
                 description: 'Type of search to perform (default: name)',
               },
               max_records: {
-                type: 'number',
+                type: 'integer',
                 description: 'Maximum number of results (1-10000, default: 100)',
                 minimum: 1,
                 maximum: 10000,
@@ -616,7 +653,7 @@ class PubChemServer {
       });
 
       if (response.data?.IdentifierList?.CID?.length > 0) {
-        const cids = response.data.IdentifierList.CID.slice(0, 10);
+        const cids = response.data.IdentifierList.CID.slice(0, Math.min(10, maxRecords));
         const detailsResponse = await this.apiClient.get<PropertyData>(`/compound/cid/${cids.join(',')}/property/MolecularFormula,MolecularWeight,CanonicalSMILES,IUPACName/JSON`);
 
         return {
@@ -999,11 +1036,16 @@ class PubChemServer {
           const response = await this.apiClient.get(url);
           results.push({ cid, data: response.data, success: true });
         } catch (error) {
-          results.push({ cid, error: error instanceof Error ? error.message : 'Unknown error', success: false });
+          const notFound = axios.isAxiosError(error) && error.response?.status === 404 &&
+            error.response.data?.Fault?.Code === 'PUGREST.NotFound';
+          results.push({
+            cid, success: false, reason: notFound ? 'not_found' : 'request_failed',
+            error: error instanceof Error ? error.message : 'Unknown error',
+          });
         }
       }
 
-      return { content: [{ type: 'text', text: JSON.stringify({ operation, batch_results: results }) }] };
+      return { isError: results.every(row => !row.success), content: [{ type: 'text', text: JSON.stringify({ operation, batch_results: results }) }] };
     } catch (error) {
       throw new McpError(ErrorCode.InternalError, `Batch lookup failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
@@ -1030,7 +1072,12 @@ class PubChemServer {
       }
 
       const response = await this.apiClient.get(`/compound/cid/${cid}/xrefs/PatentID/JSON`);
-      const patentIds = response.data?.InformationList?.Information?.[0]?.PatentID || [];
+      const row = response.data.InformationList.Information[0];
+      const patentIds = row.PatentID ?? [];
+      if (String(row.CID) !== String(cid) || !Array.isArray(patentIds) ||
+          patentIds.some((id: unknown) => typeof id !== 'string' || !id.trim())) {
+        throw new Error('Invalid PubChem patent cross-references');
+      }
 
       return {
         content: [
@@ -1050,6 +1097,9 @@ class PubChemServer {
       };
     } catch (error) {
       if (error instanceof McpError) throw error;
+      if (axios.isAxiosError(error) && error.response?.status === 504) {
+        throw new McpError(ErrorCode.InternalError, 'PubChem patent lookup timed out (HTTP 504). Retry later.');
+      }
       throw new McpError(
         ErrorCode.InternalError,
         `Failed to get patent IDs: ${error instanceof Error ? error.message : 'Unknown error'}`

@@ -33,3 +33,39 @@ test('posts form-encoded SMILES with separate search options', async () => {
   const resource = await client.readResource({ uri: 'pubchem://similarity/CCO' });
   assert.deepEqual(JSON.parse(resource.contents[0].text).params, { Threshold: 90, MaxRecords: 100 });
 });
+
+test('distinguishes absent, pending and invalid search results', async () => {
+  const empty = await call('search_compounds', { query: 'missing' });
+  assert.equal(empty.message, 'No compounds found');
+  await assert.rejects(call('search_compounds', { query: 'pending' }), /pending/);
+  await assert.rejects(call('search_compounds', { query: 'invalid' }), /Invalid PubChem identifiers/);
+});
+
+test('reports an unsuccessful batch and why each request failed', async () => {
+  const result = await client.callTool({
+    name: 'pubchem', arguments: { method: 'batch_compound_lookup', cids: [123, 456] },
+  });
+  assert.equal(result.isError, true);
+  const rows = JSON.parse(result.content[0].text).batch_results;
+  assert.deepEqual(rows.map(row => row.reason), ['not_found', 'request_failed']);
+});
+
+test('rejects fractional result limits before making a request', async () => {
+  await assert.rejects(call('search_compounds', {
+    query: 'missing', max_records: 0.5,
+  }), /Invalid compound search arguments/);
+});
+
+test('a single zero from SMILES resolution means no registered compound', async () => {
+  const search = await call('search_by_smiles', { smiles: 'invalid' });
+  assert.equal(search.message, 'No exact match found');
+  const patents = await call('get_patent_ids', { smiles: 'invalid' });
+  assert.match(patents.message, /No compound found/);
+});
+
+test('distinguishes patent references from an upstream timeout', async () => {
+  const result = await call('get_patent_ids', { cid: 2244 });
+  assert.deepEqual(result.patent_ids, ['TEST-1']);
+  await assert.rejects(call('get_patent_ids', { cid: 456 }), /timed out.*504/);
+  await assert.rejects(call('get_patent_ids', { cid: 999 }), /Invalid PubChem patent/);
+});
