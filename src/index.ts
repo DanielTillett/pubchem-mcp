@@ -195,7 +195,7 @@ class PubChemServer {
             uriTemplate: 'pubchem://bioassay/{aid}',
             name: 'PubChem bioassay data',
             mimeType: 'application/json',
-            description: 'Bioassay information and results for an AID',
+            description: 'Bioassay description and metadata for an AID',
           },
           {
             uriTemplate: 'pubchem://similarity/{smiles}',
@@ -293,7 +293,7 @@ class PubChemServer {
         if (bioassayMatch) {
           const aid = bioassayMatch[1];
           try {
-            const response = await this.apiClient.get(`/assay/aid/${aid}/JSON`);
+            const response = await this.apiClient.get(`/assay/aid/${aid}/description/JSON`);
             return {
               contents: [
                 {
@@ -316,11 +316,7 @@ class PubChemServer {
         if (similarityMatch) {
           const smiles = decodeURIComponent(similarityMatch[1]);
           try {
-            const response = await this.apiClient.post('/compound/similarity/smiles/JSON', {
-              smiles: smiles,
-              Threshold: 90,
-              MaxRecords: 100,
-            });
+            const response = await this.similarCompounds(smiles);
             return {
               contents: [
                 {
@@ -753,20 +749,21 @@ class PubChemServer {
     }
   }
 
+  private async similarCompounds(smiles: string, threshold = 90, maxRecords = 100) {
+    return this.apiClient.post('/compound/fastsimilarity_2d/smiles/cids/JSON',
+      new URLSearchParams({ smiles }), {
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        params: { Threshold: threshold, MaxRecords: maxRecords },
+      });
+  }
+
   private async handleSearchSimilarCompounds(args: any) {
     if (!isValidSmilesArgs(args)) {
       throw new McpError(ErrorCode.InvalidParams, 'Invalid similarity search arguments');
     }
 
     try {
-      const threshold = args.threshold || 90;
-      const maxRecords = args.max_records || 100;
-
-      const response = await this.apiClient.post('/compound/similarity/smiles/JSON', {
-        smiles: args.smiles,
-        Threshold: threshold,
-        MaxRecords: maxRecords,
-      });
+      const response = await this.similarCompounds(args.smiles, args.threshold, args.max_records);
 
       return {
         content: [
@@ -903,7 +900,7 @@ class PubChemServer {
 
   private async handleGetAssayInfo(args: any) {
     try {
-      const response = await this.apiClient.get(`/assay/aid/${args.aid}/JSON`);
+      const response = await this.apiClient.get(`/assay/aid/${args.aid}/description/JSON`);
       return {
         content: [
           {

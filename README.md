@@ -15,7 +15,7 @@ A comprehensive Model Context Protocol (MCP) server for accessing the PubChem ch
 
 ### **Structure Analysis & Similarity (5 tools)**
 
-- **search_similar_compounds** - Tanimoto similarity search
+- **search_similar_compounds** - 2D Tanimoto similarity search returning compound IDs
 - **substructure_search** - Find compounds containing substructures
 - **superstructure_search** - Find larger compounds containing query
 - **get_3d_conformers** - 3D structural information
@@ -33,7 +33,7 @@ A comprehensive Model Context Protocol (MCP) server for accessing the PubChem ch
 ### **Bioassay & Activity Data (5 tools)**
 
 - **search_bioassays** - Find biological assays
-- **get_assay_info** - Detailed assay protocols
+- **get_assay_info** - Assay descriptions and metadata
 - **get_compound_bioactivities** - All activity data for compounds
 - **search_by_target** - Find compounds tested against targets
 - **compare_activity_profiles** - Cross-compound comparisons
