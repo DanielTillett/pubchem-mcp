@@ -69,3 +69,10 @@ test('distinguishes patent references from an upstream timeout', async () => {
   await assert.rejects(call('get_patent_ids', { cid: 456 }), /timed out.*504/);
   await assert.rejects(call('get_patent_ids', { cid: 999 }), /Invalid PubChem patent/);
 });
+
+test('retries a temporarily busy assay through the registered tool', async () => {
+  const start = performance.now();
+  const data = await call('get_assay_info', { aid: 2 });
+  assert.equal(data.PC_AssayContainer[0].assay.aid, 2);
+  assert.ok(performance.now() - start >= 990);
+});

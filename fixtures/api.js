@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import axios from 'axios';
 
+let busy = true;
+
 axios.defaults.adapter = async (config) => {
+  if (config.url === '/assay/aid/2/description/JSON') {
+    if (busy) {
+      busy = false;
+      throw new axios.AxiosError('Busy', 'ERR_BAD_RESPONSE', config, null, {
+        status: 503, headers: { 'retry-after': '1' },
+      });
+    }
+    return { config, data: { PC_AssayContainer: [{ assay: { aid: 2 } }] } };
+  }
   if (config.url.endsWith('/xrefs/PatentID/JSON')) {
     if (config.url.includes('/cid/456/')) {
       throw new axios.AxiosError('Request timed out', 'ERR_BAD_RESPONSE', config, null, {

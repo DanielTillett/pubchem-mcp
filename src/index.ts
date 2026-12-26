@@ -10,6 +10,7 @@ import {
   ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import axios, { AxiosInstance } from 'axios';
+import { pubchemTransport } from './pubchem-transport.js';
 
 // Full PUG hierarchies can exceed 100 MB for a single CID. Fetch the
 // compound's PUG View section instead of serialising entire taxonomies.
@@ -150,6 +151,7 @@ class PubChemServer {
     this.apiClient = axios.create({
       baseURL: 'https://pubchem.ncbi.nlm.nih.gov/rest/pug',
       timeout: 30000,
+      adapter: pubchemTransport(axios.getAdapter(axios.defaults.adapter)),
       headers: {
         'User-Agent': 'PubChem-MCP-Server/1.0.0',
         'Accept': 'application/json',
@@ -1027,8 +1029,6 @@ class PubChemServer {
       };
       const operation = args.operation || 'property';
       for (const cid of args.cids) {
-        // Keep serial requests below the public API's five requests per second.
-        if (results.length) await new Promise(resolve => setTimeout(resolve, 210));
         try {
           const url = operation === 'classification'
             ? classificationUrl(cid)

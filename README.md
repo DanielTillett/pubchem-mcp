@@ -89,7 +89,9 @@ Access PubChem data through URI patterns:
 
 ## Request limits
 
-Public PubChem requests do not require an API key. Keep requests below five per second. If the service returns HTTP 429, pause and follow its retry instructions.
+Public PubChem requests do not require an API key. Each server process sends one request at a time and spaces request starts at least 250 milliseconds apart. If several clients use the same connection, keep their combined traffic below five requests per second.
+
+For HTTP 429 or 503, the server honours `Retry-After` and retries once if the wait is at most 30 seconds. Without a valid header, it waits one second. An explicit block or a longer wait stops automatic retries. Requests during the cooldown return the remaining wait without contacting PubChem. For a persistent block, stop requests and contact PubChem.
 
 ## Data sources
 
