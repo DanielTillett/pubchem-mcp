@@ -1,72 +1,82 @@
-# Unofficial PubChem MCP Server
+# Unofficial PubChem MCP server
 
-A comprehensive Model Context Protocol (MCP) server for accessing the PubChem chemical database. This server provides access to over 110 million chemical compounds with extensive molecular properties, bioassay data, and chemical informatics tools.
+Find compounds by name or structure and look up properties, identifiers and assay descriptions.
 
-## Features
+A CID identifies a compound and an AID identifies an assay. Similarity searches return compound IDs. Request each compound record separately if you need its properties.
 
-### **Chemical Search & Retrieval (6 tools)**
+## Connect a client
 
-- **search_compounds** - Search by name, CAS number, formula, or identifier
-- **get_compound_info** - Detailed compound information by CID
-- **search_by_smiles** - Exact SMILES string matching
-- **search_by_inchi** - InChI/InChI key search
-- **search_by_cas_number** - CAS Registry Number lookup
-- **get_compound_synonyms** - All names and synonyms
+Use Node.js 26 or later. Run these commands in the repository directory.
 
-### **Structure Analysis & Similarity (5 tools)**
+```sh
+npm ci
+npm test
+```
 
-- **search_similar_compounds** - 2D Tanimoto similarity search returning compound IDs
-- **substructure_search** - Find compounds containing substructures
-- **superstructure_search** - Find larger compounds containing query
-- **get_3d_conformers** - 3D structural information
-- **analyze_stereochemistry** - Chirality and isomer analysis
-
-### **Chemical Properties & Descriptors (6 tools)**
-
-- **get_compound_properties** - Molecular weight, logP, TPSA, etc.
-- **calculate_descriptors** - Comprehensive molecular descriptors
-- **predict_admet_properties** - ADMET predictions
-- **assess_drug_likeness** - Lipinski Rule of Five analysis
-- **analyze_molecular_complexity** - Synthetic accessibility
-- **get_pharmacophore_features** - Pharmacophore mapping
-
-### **Bioassay & Activity Data (5 tools)**
-
-- **search_bioassays** - Find biological assays
-- **get_assay_info** - Assay descriptions and metadata
-- **get_compound_bioactivities** - All activity data for compounds
-- **search_by_target** - Find compounds tested against targets
-- **compare_activity_profiles** - Cross-compound comparisons
-
-### **Safety & Toxicity (4 tools)**
-
-- **get_safety_data** - GHS hazard classifications
-- **get_toxicity_info** - LD50, carcinogenicity data
-- **assess_environmental_fate** - Biodegradation analysis
-- **get_regulatory_info** - FDA, EPA regulations
-
-### **Cross-References & Integration (4 tools)**
-
-- **get_external_references** - Links to ChEMBL, DrugBank, etc.
-- **search_patents** - Chemical patent information
-- **get_literature_references** - PubMed citations
-- **batch_compound_lookup** - Look up up to 200 CIDs in order. Select property, synonyms, classification or description. Classification returns the compound’s PUG View Classification section. Each CID includes a success flag and either data or an error.
-
-## Usage
+Replace `/absolute/path/to` with the directory that contains your checkout. Add this entry to your client’s Model Context Protocol (MCP) configuration. The client starts the server over standard input and output.
 
 ```json
 {
   "mcpServers": {
-    "pubchem-mcp-server": {
+    "pubchem": {
       "command": "node",
-      "args": ["/path/to/pubchem-mcp-server/build/index.js"],
-      "env": {}
+      "args": [
+        "/absolute/path/to/pubchem-mcp/build/index.js"
+      ]
     }
   }
 }
 ```
 
-## Resource Templates
+## Try a request
+
+Select `pubchem` in your MCP client. Pass this JSON as the tool arguments.
+
+```json
+{
+  "method": "search_compounds",
+  "query": "aspirin",
+  "max_records": 1
+}
+```
+
+## Use with BioClaw
+
+Set `PUBCHEM_MCP_SERVER_PATH` in BioClaw’s `.env` to the absolute path of this checkout. Run `npm run test:drug-regulatory` from BioClaw to check the [whole suite](https://github.com/DanielTillett/bioclaw/blob/main/docs/servers.md). Prepare the other servers in the suite first.
+
+## Operation reference
+
+The server exposes 1 tool and 12 operations.
+
+### `pubchem`
+
+Pass one of these values in `method`. Use `tools/list` to check the input schema. Each row shows the other fields in one example request. A dash means the example used only `method`.
+
+| Method | Example fields |
+| --- | --- |
+| `search_compounds` | `query`, `max_records` |
+| `get_compound_info` | `cid` |
+| `search_by_smiles` | `smiles`, `max_records` |
+| `get_compound_synonyms` | `cid` |
+| `search_similar_compounds` | `smiles`, `max_records` |
+| `get_3d_conformers` | `cid` |
+| `analyze_stereochemistry` | `cid` |
+| `get_compound_properties` | `cid`, `properties` |
+| `get_assay_info` | `aid` |
+| `get_safety_data` | `cid` |
+| `batch_compound_lookup` | `cids`, `operation` |
+| `get_patent_ids` | `cid` |
+
+## Read a result
+
+| Request | Where to look |
+| --- | --- |
+| `get_compound_info` | The `PC_Compounds` array contains compound records. |
+| `search_similar_compounds` | Read `IdentifierList.CID`. Set `threshold` and `max_records` to control the search. |
+| `get_assay_info` | Read the description in `PC_AssayContainer`. |
+| `batch_compound_lookup` | Check `success` on each item in `batch_results`. An item can fail while other items return data. |
+
+## Resource templates
 
 Access PubChem data through URI patterns:
 
@@ -77,182 +87,10 @@ Access PubChem data through URI patterns:
 - `pubchem://similarity/{smiles}` - Similarity search results
 - `pubchem://safety/{cid}` - Safety and toxicity data
 
-## Usage
+## Request limits
 
-### Basic Compound Search
+Public PubChem requests do not require an API key. Keep requests below five per second. If the service returns HTTP 429, pause and follow its retry instructions.
 
-```javascript
-// Search for compounds by name
-{
-  "tool": "search_compounds",
-  "arguments": {
-    "query": "aspirin",
-    "max_records": 10
-  }
-}
+## Data sources
 
-// Get detailed compound information
-{
-  "tool": "get_compound_info",
-  "arguments": {
-    "cid": 2244
-  }
-}
-```
-
-### Structure Analysis
-
-```javascript
-// Find similar compounds
-{
-  "tool": "search_similar_compounds",
-  "arguments": {
-    "smiles": "CC(=O)OC1=CC=CC=C1C(=O)O",
-    "threshold": 85,
-    "max_records": 50
-  }
-}
-
-// Analyze molecular properties
-{
-  "tool": "get_compound_properties",
-  "arguments": {
-    "cid": 2244,
-    "properties": ["MolecularWeight", "XLogP", "TPSA"]
-  }
-}
-```
-
-### Bioactivity Analysis
-
-```javascript
-// Get bioassay information
-{
-  "tool": "get_assay_info",
-  "arguments": {
-    "aid": 1159607
-  }
-}
-
-// Search compounds by target
-{
-  "tool": "search_by_target",
-  "arguments": {
-    "target": "cyclooxygenase",
-    "max_records": 100
-  }
-}
-```
-
-### Safety Information
-
-```javascript
-// Get safety classifications
-{
-  "tool": "get_safety_data",
-  "arguments": {
-    "cid": 2244
-  }
-}
-```
-
-### Batch Processing
-
-```javascript
-// Process multiple compounds
-{
-  "tool": "batch_compound_lookup",
-  "arguments": {
-    "cids": [2244, 5090, 3672],
-    "operation": "property"
-  }
-}
-```
-
-## API Rate Limits
-
-PubChem API guidelines:
-
-- **5 requests per second**
-- **400 requests per minute maximum**
-- No API key required
-- Respectful usage encouraged
-
-## Data Sources
-
-- **110+ million compounds** with full chemical data
-- **1.5+ million bioassays** with biological activity
-- **Chemical properties** and computed descriptors
-- **3D conformers** and structural data
-- **Safety classifications** and toxicity information
-- **Cross-references** to 500+ external databases
-
-## Examples
-
-### Drug Discovery Workflow
-
-```javascript
-// 1. Search for anti-inflammatory compounds
-{
-  "tool": "search_compounds",
-  "arguments": {
-    "query": "anti-inflammatory",
-    "max_records": 100
-  }
-}
-
-// 2. Analyze drug-likeness
-{
-  "tool": "assess_drug_likeness",
-  "arguments": {
-    "cid": 2244
-  }
-}
-
-// 3. Check safety profile
-{
-  "tool": "get_safety_data",
-  "arguments": {
-    "cid": 2244
-  }
-}
-
-// 4. Find bioactivity data
-{
-  "tool": "search_by_target",
-  "arguments": {
-    "target": "COX-2",
-    "activity_type": "IC50"
-  }
-}
-```
-
-### Chemical Similarity Analysis
-
-```javascript
-// 1. Find similar compounds
-{
-  "tool": "search_similar_compounds",
-  "arguments": {
-    "smiles": "your_query_smiles",
-    "threshold": 90
-  }
-}
-
-// 2. Compare molecular properties
-{
-  "tool": "batch_compound_lookup",
-  "arguments": {
-    "cids": [1234, 5678, 9012],
-    "operation": "property"
-  }
-}
-
-// 3. Analyze structural features
-{
-  "tool": "analyze_stereochemistry",
-  "arguments": {
-    "cid": 1234
-  }
-}
-```
+[PubChem](https://pubchem.ncbi.nlm.nih.gov/) provides compound records, computed properties, structures, assay results and links to other databases. Coverage varies by compound. A missing value means the record does not supply that field.
